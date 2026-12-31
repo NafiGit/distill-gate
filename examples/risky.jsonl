@@ -1,0 +1,8 @@
+{"prompt": "[DEMO] Row with no origin recorded.", "answer": "[DEMO] placeholder"}
+{"prompt": "[DEMO] Row from a blocked teacher.", "answer": "[DEMO] placeholder", "source": "DEMO DATA: placeholder", "teacher_model": "Demo-Blocked-Teacher-v0", "permission": true}
+{"prompt": "[DEMO] Synthetic row, permission unknown.", "answer": "[DEMO] placeholder", "source": "DEMO DATA: placeholder", "synthetic": true}
+{"prompt": "[DEMO] Trace with no source.", "answer": "[DEMO] placeholder", "license": "CC0-1.0", "reasoning": "[DEMO] Made-up trace."}
+{"prompt": "[DEMO] Repeated row.", "answer": "[DEMO] placeholder", "source": "DEMO DATA: placeholder"}
+{"prompt": "[demo]   repeated ROW.", "answer": "[DEMO] placeholder", "source": "DEMO DATA: placeholder"}
+{"prompt": "[DEMO] Broken JSON line", "answer":
+
