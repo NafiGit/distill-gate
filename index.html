@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>distill-gate explorer</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0f1216; color: #e6e9ee; font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; }
+  p { color: #9aa4b2; }
+  label { display: block; margin: 12px 0 4px; }
+  textarea, input[type=text] { box-sizing: border-box; width: 100%; background: #171b21; color: inherit;
+    border: 1px solid #2d343e; border-radius: 6px; padding: 8px; font: 13px/1.5 ui-monospace, monospace; }
+  textarea { height: 240px; white-space: pre; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+  button { background: #222831; color: inherit; border: 1px solid #3a424e; border-radius: 6px; padding: 8px 14px; cursor: pointer; }
+  button.run { background: #2563eb; border-color: #2563eb; }
+  #banner { padding: 12px 16px; border-radius: 6px; font-weight: 700; }
+  #banner.pass { background: #12351f; color: #6ee7a0; }
+  #banner.fail { background: #3f1518; color: #ff9b9b; }
+  #demo-note { color: #f5c451; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #2d343e; vertical-align: top; }
+  td:last-child { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <h1>distill-gate explorer</h1>
+  <p>Check training rows for unclear provenance. Your text stays on this page. A PASS means no rule matched; it is not proof of clean origin or legal clearance.</p>
+  <label for="data">JSONL rows (one JSON object per line)</label>
+  <textarea id="data" spellcheck="false" wrap="off"></textarea>
+  <div id="demo-note" hidden>DEMO DATA: hand-written placeholder rows, not real model outputs.</div>
+  <label for="deny">Deny teachers (comma separated)</label>
+  <input id="deny" type="text" autocomplete="off">
+  <label><input id="allow" type="checkbox"> Allow missing provenance</label>
+  <div class="buttons">
+    <button type="button" id="load-clean">Load clean demo</button>
+    <button type="button" id="load-risky">Load risky demo</button>
+    <button type="button" id="run" class="run">Run gate</button>
+  </div>
+  <div id="banner" role="status" hidden></div>
+  <table id="results" hidden>
+    <thead><tr><th>Line</th><th>Rule</th><th>Detail</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</main>
+<script id="rules">
+"use strict";
+const RULES = ["missing-provenance", "denied-teacher", "synthetic-without-permission", "trace-without-source", "duplicate-row", "invalid-json", "empty-row"];
+const PROMPT_FIELDS = ["prompt", "instruction", "input", "messages"];
+const ANSWER_FIELDS = ["answer", "response", "output"];
+const TRACE_FIELDS = ["reasoning", "trace", "reasoning_content", "reasoning_trace", "thinking", "chain_of_thought"];
+const PERMISSION_STRINGS = ["yes", "granted", "licensed"];
+const SPACE = /[\t\n\v\f\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+/g;
+const DEMO_DENY = ["demo-blocked-teacher"];
+const DEMO_CLEAN = "{\"prompt\": \"[DEMO] What is 2 + 2?\", \"answer\": \"[DEMO] 4\", \"source\": \"DEMO DATA: hand-written placeholder\", \"license\": \"CC0-1.0\"}\n{\"instruction\": \"[DEMO] Name a primary colour.\", \"output\": \"[DEMO] Blue\", \"source\": \"DEMO DATA: hand-written placeholder\"}\n{\"messages\": [{\"role\": \"user\", \"content\": \"[DEMO] Say hello.\"}, {\"role\": \"assistant\", \"content\": \"[DEMO] Hello.\"}], \"terms\": \"DEMO DATA: internal demo terms\"}\n{\"prompt\": \"[DEMO] Invent a fruit name.\", \"response\": \"[DEMO] Zorberry\", \"source\": \"DEMO DATA: placeholder synthetic row\", \"teacher_model\": \"demo-allowed-teacher\", \"synthetic\": true, \"permission\": \"granted\", \"reasoning\": \"[DEMO] Made-up trace.\"}\n";
+const DEMO_RISKY = "{\"prompt\": \"[DEMO] Row with no origin recorded.\", \"answer\": \"[DEMO] placeholder\"}\n{\"prompt\": \"[DEMO] Row from a blocked teacher.\", \"answer\": \"[DEMO] placeholder\", \"source\": \"DEMO DATA: placeholder\", \"teacher_model\": \"Demo-Blocked-Teacher-v0\", \"permission\": true}\n{\"prompt\": \"[DEMO] Synthetic row, permission unknown.\", \"answer\": \"[DEMO] placeholder\", \"source\": \"DEMO DATA: placeholder\", \"synthetic\": true}\n{\"prompt\": \"[DEMO] Trace with no source.\", \"answer\": \"[DEMO] placeholder\", \"license\": \"CC0-1.0\", \"reasoning\": \"[DEMO] Made-up trace.\"}\n{\"prompt\": \"[DEMO] Repeated row.\", \"answer\": \"[DEMO] placeholder\", \"source\": \"DEMO DATA: placeholder\"}\n{\"prompt\": \"[demo]   repeated ROW.\", \"answer\": \"[DEMO] placeholder\", \"source\": \"DEMO DATA: placeholder\"}\n{\"prompt\": \"[DEMO] Broken JSON line\", \"answer\":\n\n";
+
+const squash = s => s.replace(SPACE, "");
+const collapse = s => s.replace(SPACE, " ").replace(/^ | $/g, "");
+const isObject = v => v !== null && typeof v === "object" && !Array.isArray(v);
+const get = (o, k) => Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null;
+
+function present(v) {
+  if (v === null || v === undefined || v === false) return false;
+  if (typeof v === "string") return squash(v) !== "";
+  if (typeof v === "object") return Object.keys(v).length > 0;
+  return true;
+}
+function permitted(v) {
+  return v === true || (typeof v === "string" && PERMISSION_STRINGS.includes(collapse(v).toLowerCase()));
+}
+function isSynthetic(v) {
+  if (typeof v === "string") return !["", "false", "no", "0"].includes(squash(v).toLowerCase());
+  return present(v) && v !== 0;
+}
+function stringsIn(v) {
+  if (typeof v === "string") return [v];
+  if (v !== null && typeof v === "object") return Object.values(v).flatMap(stringsIn);
+  return typeof v === "number" ? [String(v)] : [];
+}
+function sortKeys(v) {
+  if (Array.isArray(v)) return v.map(sortKeys);
+  if (!isObject(v)) return v;
+  return Object.fromEntries(Object.keys(v).sort().map(k => [k, sortKeys(v[k])]));
+}
+function normalize(v) {
+  if (!present(v)) return "";
+  return collapse(typeof v === "string" ? v : JSON.stringify(sortKeys(v))).toLowerCase();
+}
+function duplicateKey(row) {
+  const prompt = PROMPT_FIELDS.map(f => normalize(get(row, f)));
+  const field = ANSWER_FIELDS.find(f => present(get(row, f)));
+  const parts = [prompt[0] || prompt[1], prompt[2], prompt[3], field ? normalize(row[field]) : ""];
+  return parts.some(Boolean) ? JSON.stringify(parts) : null;
+}
+function hasTrace(row) {
+  const messages = get(row, "messages");
+  const holders = [row].concat(Array.isArray(messages) ? messages.filter(isObject) : []);
+  return holders.some(h => TRACE_FIELDS.some(f => present(get(h, f))));
+}
+function splitLines(text) {
+  const lines = text.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+function checkLines(lines, denyTeachers = [], allowMissing = false) {
+  const findings = [];
+  const seen = new Map();
+  const add = (line, rule, detail) => findings.push({line, rule, detail});
+  lines.forEach((raw, index) => {
+    const number = index + 1;
+    const text = (number === 1 ? raw.replace(/^\ufeff+/, "") : raw).replace(/\r+$/, "");
+    if (!squash(text)) return add(number, "empty-row", "blank line");
+    let row, key, traced, teachers;
+    try {
+      row = JSON.parse(text);
+      if (!isObject(row)) return add(number, "invalid-json", "row is not a JSON object");
+      if (!Object.keys(row).length) return add(number, "empty-row", "empty object");
+      key = duplicateKey(row);
+      traced = hasTrace(row);
+      teachers = stringsIn(get(row, "teacher_model"));
+    } catch (error) {
+      return add(number, "invalid-json", error instanceof RangeError ? "nesting too deep" : error.message);
+    }
+    const hasSource = present(get(row, "source"));
+    if (key === null) add(number, "empty-row", "no prompt or answer content");
+    if (!allowMissing && !(hasSource || present(get(row, "license")) || present(get(row, "terms"))))
+      add(number, "missing-provenance", "no source, license or terms");
+    for (const denied of denyTeachers) {
+      const hit = teachers.find(t => t.toLowerCase().includes(denied.toLowerCase()));
+      if (hit !== undefined) {
+        add(number, "denied-teacher", `teacher_model ${JSON.stringify(hit)} matches denied ${JSON.stringify(denied)}`);
+        break;
+      }
+    }
+    const synthetic = isSynthetic(get(row, "synthetic"));
+    if ((synthetic || present(get(row, "teacher_model"))) && !permitted(get(row, "permission")))
+      add(number, "synthetic-without-permission",
+          (synthetic ? "synthetic row" : "teacher_model is set") + " without granted permission");
+    if (traced && !hasSource) add(number, "trace-without-source", "reasoning or trace present but no source");
+    if (key !== null) {
+      if (seen.has(key)) add(number, "duplicate-row", `same prompt and answer as line ${seen.get(key)}`);
+      else seen.set(key, number);
+    }
+  });
+  if (!lines.length) add(0, "empty-row", "dataset has no rows");
+  const counts = {};
+  for (const rule of RULES) {
+    const total = findings.filter(f => f.rule === rule).length;
+    if (total) counts[rule] = total;
+  }
+  return {rows: lines.length, findings, counts, verdict: findings.length ? "FAIL" : "PASS"};
+}
+</script>
+<script id="ui">
+"use strict";
+const el = id => document.getElementById(id);
+
+function clearResults() {
+  el("banner").hidden = true;
+  el("results").hidden = true;
+}
+function load(text, deny) {
+  el("data").value = text;
+  el("deny").value = deny;
+  el("allow").checked = false;
+  el("demo-note").hidden = false;
+  clearResults();
+}
+function run() {
+  const deny = el("deny").value.split(",").map(s => s.trim()).filter(Boolean);
+  const report = checkLines(splitLines(el("data").value), deny, el("allow").checked);
+  const banner = el("banner");
+  banner.className = report.verdict === "PASS" ? "pass" : "fail";
+  banner.textContent = `${report.verdict}: ${report.rows} rows checked, ${report.findings.length} findings` +
+    Object.entries(report.counts).map(([rule, n]) => ` | ${rule}: ${n}`).join("");
+  banner.hidden = false;
+  const body = el("results").querySelector("tbody");
+  body.textContent = "";
+  for (const finding of report.findings) {
+    const tr = body.insertRow();
+    for (const value of [finding.line, finding.rule, finding.detail]) tr.insertCell().textContent = value;
+  }
+  el("results").hidden = report.findings.length === 0;
+}
+el("load-clean").addEventListener("click", () => load(DEMO_CLEAN, DEMO_DENY.join(", ")));
+el("load-risky").addEventListener("click", () => load(DEMO_RISKY, DEMO_DENY.join(", ")));
+el("run").addEventListener("click", run);
+for (const id of ["data", "deny", "allow"]) el(id).addEventListener("input", clearResults);
+el("data").addEventListener("input", () => { el("demo-note").hidden = !el("data").value.includes("[DEMO]"); });
+</script>
+</body>
+</html>
