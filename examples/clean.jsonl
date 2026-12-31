@@ -1,0 +1,4 @@
+{"prompt": "[DEMO] What is 2 + 2?", "answer": "[DEMO] 4", "source": "DEMO DATA: hand-written placeholder", "license": "CC0-1.0"}
+{"instruction": "[DEMO] Name a primary colour.", "output": "[DEMO] Blue", "source": "DEMO DATA: hand-written placeholder"}
+{"messages": [{"role": "user", "content": "[DEMO] Say hello."}, {"role": "assistant", "content": "[DEMO] Hello."}], "terms": "DEMO DATA: internal demo terms"}
+{"prompt": "[DEMO] Invent a fruit name.", "response": "[DEMO] Zorberry", "source": "DEMO DATA: placeholder synthetic row", "teacher_model": "demo-allowed-teacher", "synthetic": true, "permission": "granted", "reasoning": "[DEMO] Made-up trace."}
